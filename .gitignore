@@ -1,0 +1,9 @@
+node_modules/
+__pycache__/
+*.pyc
+*.log
+out/
+out_worker.log
+err_worker.log
+tmp/
+*.bak

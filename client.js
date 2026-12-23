@@ -289,6 +289,7 @@ window.__ModuleLoader__.load({
       const [job, setJob] = useState(null);
       const [voices, setVoices] = useState([]);
       const [voice, setVoice] = useState('zh-CN-XiaoyiNeural');
+      const [ttsModel, setTtsModel] = useState('');
       const [mood, setMood] = useState('soft');
       const [text, setText] = useState('');
       const [ttsAudio, setTtsAudio] = useState('');
@@ -524,9 +525,9 @@ window.__ModuleLoader__.load({
         if (!text.trim()) return;
         setBusy('tts'); setErr('');
         try {
-          const r = await jpost('/tts', { text, voice, mood });
+          const r = await jpost('/tts', { text, voice, mood, rvc: ttsModel });
           if (r.error) flash(r.error, true);
-          else { setTtsAudio(r.audio + '&t=' + Date.now()); setOk('合成好了 ✓'); }
+          else { setTtsAudio(r.audio + '&t=' + Date.now()); setOk(ttsModel ? '换声合成好了 ✓ · 音色：' + ((models.find((m) => m.id === ttsModel) || {}).name || ttsModel) : '合成好了 ✓'); }
         } catch (e) { flash(String(e), true); }
         setBusy('');
       };
@@ -784,11 +785,18 @@ window.__ModuleLoader__.load({
         h('div', { 'data-vs-quick': '' },
           QUICK.map((qt) => h('span', { key: qt, 'data-vs-chip': '', onClick: () => setText(qt) }, qt)),
         ),
-        h('div', { 'data-vs-sec': '' }, '音色'),
+        h('div', { 'data-vs-sec': '' }, '基础声线（edge-tts）'),
         h('div', { 'data-vs-row': '' },
           (voices.length ? voices : [{ id: 'zh-CN-XiaoyiNeural', name: '晓伊 · 大肥鱼默认', desc: '甜 · 语速 +18% 音调 +22Hz' }]).map((v) =>
             h('div', { key: v.id, 'data-vs-chip': '', 'data-on': voice === v.id ? '' : undefined, title: v.desc || '', onClick: () => setVoice(v.id) }, v.name)),
         ),
+        h('div', { 'data-vs-sec': '' }, '换声（RVC 音色，可选）'),
+        h('div', { 'data-vs-row': '' },
+          h('div', { 'data-vs-chip': '', 'data-on': ttsModel === '' ? '' : undefined, onClick: () => setTtsModel('') }, '不换声 · 原声'),
+          models.filter((m) => m.pth).map((m) =>
+            h('div', { key: m.id, 'data-vs-chip': '', 'data-on': ttsModel === m.id ? '' : undefined, title: m.desc || '', onClick: () => setTtsModel(m.id) }, (m.name || m.id) + (m.series ? ' · ' + m.series : ''))),
+        ),
+        h('div', { 'data-vs-sub': '', style: { marginTop: 2 } }, '挑了 RVC 音色会先把基础语音过一遍换声再给你听，第一次要等几秒（GPU 换声，模型不在的话会报错）。'),
         h('div', { 'data-vs-sec': '' }, '情绪'),
         h('div', { 'data-vs-row': '' },
           MOODS.map(([m, lab]) => h('div', { key: m, 'data-vs-chip': '', 'data-on': mood === m ? '' : undefined, onClick: () => setMood(m) }, lab)),

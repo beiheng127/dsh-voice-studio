@@ -999,11 +999,16 @@ MOOD = {
     "snark": {"rate": "+14%", "pitch": "+12Hz"}, "sad": {"rate": "-10%", "pitch": "+0Hz"},
 }
 
-def tts_say(text, voice="zh-CN-XiaoyiNeural", mood="soft"):
+def tts_say(text, voice="zh-CN-XiaoyiNeural", mood="soft", rvc=""):
     text = (text or "").strip()
     if not text:
         raise RuntimeError("文本为空")
     p = MOOD.get(mood, MOOD["soft"])
+    rvc = os.path.basename(str(rvc or "").strip())
+    if rvc:
+        _md = os.path.join(RVC, "models", rvc)
+        if not (os.path.isdir(_md) and glob.glob(os.path.join(_md, "*.pth"))):
+            raise RuntimeError("找不到这个 RVC 音色：" + rvc)
     fn = os.path.join(OUT, "tts_%d.mp3" % int(time.time() * 1000))
     # edge_tts 装在 RVC 的 venv311 里；worker 自己跑在 uv python 上，没有 edge_tts
     global _TTS_PY
@@ -1032,7 +1037,30 @@ def tts_say(text, voice="zh-CN-XiaoyiNeural", mood="soft"):
                 pass
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=120)
         if r.returncode == 0 and os.path.exists(fn) and os.path.getsize(fn) > 0:
-            return "/api/voice-studio/file?path=" + urllib.parse.quote(fn, safe="")
+            if not rvc:
+                return "/api/voice-studio/file?path=" + urllib.parse.quote(fn, safe="")
+            # 选了 RVC 音色：mp3 -> wav -> RVC 换声 -> mp3
+            base = fn[:-4]
+            win, wout, mout = base + "_in.wav", base + "_rvc.wav", base + "_rvc.mp3"
+            try:
+                subprocess.run([_ffmpeg(), "-y", "-i", fn, "-ac", "1", "-ar", "44100", win],
+                               capture_output=True, timeout=120)
+                script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tts_rvc.py")
+                rv = subprocess.run([PY, script, win, wout, rvc], capture_output=True, text=True,
+                                    encoding="utf-8", errors="ignore", timeout=600, cwd=RVC)
+                if rv.returncode != 0 or not os.path.exists(wout) or os.path.getsize(wout) < 500:
+                    raise RuntimeError("RVC 换声失败: " + ((rv.stderr or rv.stdout or "")[-400:]))
+                fm = subprocess.run([_ffmpeg(), "-y", "-i", wout, "-b:a", "160k", mout],
+                                    capture_output=True, timeout=120)
+                if fm.returncode != 0 or not os.path.exists(mout):
+                    raise RuntimeError("RVC 换声后的音频转码失败")
+                return "/api/voice-studio/file?path=" + urllib.parse.quote(mout, safe="")
+            finally:
+                for f2 in (win, wout):
+                    try:
+                        os.remove(f2)
+                    except Exception:
+                        pass
         err = (r.stderr or "")[-300:]
     raise RuntimeError("edge-tts 失败: " + err)
 
@@ -1173,7 +1201,7 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self._send(500, {"error": str(e)})
             if u.path == "/tts":
-                return self._send(200, {"audio": tts_say(b.get("text", ""), b.get("voice", VOICES[0]["id"]), b.get("mood", "soft"))})
+                return self._send(200, {"audio": tts_say(b.get("text", ""), b.get("voice", VOICES[0]["id"]), b.get("mood", "soft"), b.get("rvc", ""))})
             return self._send(404, {"error": "not found"})
         except Exception as e:
             return self._send(500, {"error": str(e)})

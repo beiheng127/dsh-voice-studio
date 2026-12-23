@@ -6,7 +6,7 @@
 - 找歌：网易云音乐搜索（默认）/ B 站视频搜索；音频、封面、时间轴歌词一起下
 - 开唱：下载 → 分离人声 → RVC 翻唱 → 混音，后台跑、可以离开页面
 - 跟唱：时间轴歌词逐句高亮
-- 说话：edge-tts 一句话语音，带音色和情绪
+- 说话：edge-tts 一句话语音，带音色和情绪；还能选 RVC 音色给这句话「换声」（大肥鱼原声、爱弥斯、柯莱塔、芙宁娜等）
 
 ## 界面入口
 
@@ -43,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | --- | --- |
 | DeepSeek Harness | Web 桌面版，带 client 插件能力 |
 | Node.js | DSH 自带即可 |
-| Python 3.11 | 运行 `python/voice_studio_server.py` 的 worker，需要 `edge-tts`（说话页签用） |
+| Python 3.11 | 运行 `python/voice_studio_server.py` 的 worker，需要 `edge-tts`（说话页签用）；RVC 换声需要 `torch` / `torchaudio` / `soundfile` / `librosa` |
 | ffmpeg | 音视频转码；可用 `FFMPEG_PATH` 指定，没装会找 `imageio-ffmpeg` 自带的 |
 | RVC 环境 | 仅「开唱」需要：一份带 `tmp_sing_any.py` 的 RVC 工作目录、可用的音色模型、`demucs`（分离人声） |
 
@@ -63,6 +63,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 - **B 站歌开唱不再报「找不到指定的文件」**：补齐 ffmpeg 查找逻辑，Windows 下没有系统 ffmpeg 时走 imageio-ffmpeg；修掉 worker 的重复启动和端口占用
 - **开唱不会从头再来一遍**：断点续跑，已转好的片段直接复用，单独一份「再唱一版」
 - **成品区更好用**：一行一个成品，直接播放；「外部打开」用系统播放器放；「打开成品文件夹」定位到文件
+- **说话页支持 RVC 换声**：选基础声线（edge-tts）后，可再选一个 RVC 音色做换声试听；不选就是原声。换声失败的报错会直接显示，原声播报不受影响
 
 ## 已知限制
 
@@ -81,7 +82,8 @@ dsh-voice-studio/
 ├─ package.json
 ├─ install.ps1           一键装进本机 DSH profile
 └─ python/
-   └─ voice_studio_server.py   HTTP worker：搜索、下载、翻唱任务、歌词、TTS
+   ├─ voice_studio_server.py   HTTP worker：搜索、下载、翻唱任务、歌词、TTS
+   └─ tts_rvc.py              把 TTS 音频过一遍 RVC 换声
 ```
 
 MIT License

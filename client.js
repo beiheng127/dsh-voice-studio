@@ -205,6 +205,14 @@ window.__ModuleLoader__.load({
     const MOODS = [
       ['soft', '撒娇'], ['tsun', '傲娇'], ['hype', '兴奋'],
       ['calm', '温柔'], ['snark', '吐槽'], ['sad', '委屈'],
+      ['genki', '元气'], ['lazy', '慵懒'], ['tired', '疲惫'], ['shy', '害羞'],
+      ['angry', '生气'], ['whisper', '耳语'], ['sob', '哽咽'], ['flat', '敷衍'],
+      ['news', '播音'], ['spooky', '神秘'],
+    ];
+    const SING_STYLES = [
+      ['orig', '原声', '忠实还原原曲'], ['deep', '深情', '起伏更明显，带一点空间感'],
+      ['ether', '空灵', '大混响，轻飘飘的'], ['bright', '元气', '升 2 个半音，更亮更高'],
+      ['mellow', '伤感', '降 2 个半音，低声版'],
     ];
     const QUICK = ['主人，欢迎回来~', '笨蛋，这个我早就会了', '今天也要好好干活呀', '哼，才不是想你呢', '鲸鲸在呢，说吧', '再点一下我就跑咯'];
     const TABS = [['room', '🎵 歌房'], ['search', '🔍 找歌'], ['say', '🗣 说话'], ['voice', '🎙 音色']];
@@ -296,6 +304,9 @@ window.__ModuleLoader__.load({
       const [models, setModels] = useState([]);
       const [model, setModel] = useState(() => {
         try { return localStorage.getItem('vs.model') || 'dafeiyu'; } catch (e) { return 'dafeiyu'; }
+      });
+      const [singStyle, setSingStyle] = useState(() => {
+        try { return localStorage.getItem('vs.style') || 'orig'; } catch (e) { return 'orig'; }
       });
       const [filter, setFilter] = useState('');
       const [showLog, setShowLog] = useState(false);
@@ -506,7 +517,7 @@ window.__ModuleLoader__.load({
       const startSing = async (song) => {
         setErr('');
         try {
-          const r = await jpost('/sing', { project: song.id, model });
+          const r = await jpost('/sing', { project: song.id, model, style: singStyle });
           if (r.error) flash(r.error, true);
           else {
             setJobId(r.job); setJob({ status: 'running', stage: 'prepare', percent: 1, project: song.id, log: [] });
@@ -627,6 +638,13 @@ window.__ModuleLoader__.load({
                 ),
               ) : h('div', { 'data-vs-sub': '' }, '还没有成品，点「开唱」让它动起来'),
               h('div', { 'data-vs-row': '', style: { marginTop: 2 } },
+                h('span', { 'data-vs-sub': '' }, '唱法'),
+                SING_STYLES.map(([st, lab, hint]) => h('div', {
+                  key: st, 'data-vs-chip': '', 'data-on': singStyle === st ? '' : undefined, title: hint,
+                  onClick: () => { setSingStyle(st); try { localStorage.setItem('vs.style', st); } catch (e) {} },
+                }, lab)),
+              ),
+              h('div', { 'data-vs-row': '', style: { marginTop: 2 } },
                 models.length ? h('select', {
                   'data-vs-modelpick': '', value: model, title: '翻唱用哪个音色（下次开唱生效）',
                   onChange: (e) => setModel(e.target.value),
@@ -635,7 +653,7 @@ window.__ModuleLoader__.load({
                 h('button', { 'data-vs-btn': '', disabled: !!jobId && singing || !canSing, onClick: () => startSing(s), title: canSing ? '' : '这首歌还没有干声素材' },
                   singing ? h('span', null, h('span', { 'data-vs-spin': '' }), '翻唱中…') : (finals.length ? '↻ 再唱一版' : '▶ 开唱')),
                 h('button', { 'data-vs-btn2': '', onClick: () => { setDetail(null); setTime(0); loadSongs(); } }, '← 回歌房'),
-                finals.length > 0 && !singing ? h('span', { 'data-vs-sub': '' }, '选好音色再唱一版，会复用已转好的片段') : null,
+                finals.length > 0 && !singing ? h('span', { 'data-vs-sub': '' }, '选好音色和唱法再唱一版，不换音色/唱法会复用已转好的片段') : null,
               ),
               jobBox(s),
               s.lyrics && s.lyricsSynced ? h('div', null,

@@ -911,7 +911,7 @@ def _voice_env(model=None):
     return env
 
 
-def sing_job(project, tag=None, model=None):
+def sing_job(project, tag=None, model=None, style="orig"):
     cur = _find_running("sing", project)
     if cur:
         return cur, True
@@ -919,12 +919,20 @@ def sing_job(project, tag=None, model=None):
     if env is None:
         raise RuntimeError("找不到这个音色模型: " + os.path.basename(model or ""))
     mid = env["RVC_VOICE"]
+    st = SING_STYLE.get(str(style or "orig").strip(), SING_STYLE["orig"])
+    env["SING_STYLE"] = st["id"]
+    env["SING_SHIFT"] = str(st["shift"])
+    env["SING_RMS"] = str(st["rms"])
+    env["SING_PROTECT"] = str(st["protect"])
+    env["SING_REVERB"] = str(st["reverb"])
+    env["SING_DECAY"] = str(st["decay"])
     if not tag:
         tag = "v%d" % (int(time.time()) % 100000)
     jid = _job_new("sing", project, project)
     with JOBS_LOCK:
         if jid in JOBS:
             JOBS[jid]["voice"] = mid
+            JOBS[jid]["style"] = st["id"]
     d = os.path.join(FAN, project)
     def work():
         try:
@@ -977,7 +985,7 @@ def sing_job(project, tag=None, model=None):
             _run([PY, "tmp_sing_any.py", project, tag], jid, cwd=RVC, on_line=on_line, env=env)
             # 3) 混音
             _job_stage(jid, "mix", 92)
-            _run([PY, "tmp_mix_any.py", project, tag], jid, cwd=RVC)
+            _run([PY, "tmp_mix_any.py", project, tag], jid, cwd=RVC, env=env)
             _job_stage(jid, "done", 100)
             _job_log(jid, "完成 ✓")
             _job_done(jid, "done")
@@ -993,11 +1001,43 @@ VOICES = [
     {"id": "zh-CN-XiaoxiaoNeural", "name": "晓晓 · 温柔", "desc": "温柔女声"},
     {"id": "zh-CN-XiaoyanNeural", "name": "晓颜", "desc": "清楚利落"},
 ]
-MOOD = {
-    "soft": {"rate": "+0%", "pitch": "+25Hz"}, "tsun": {"rate": "+8%", "pitch": "+20Hz"},
-    "hype": {"rate": "+18%", "pitch": "+30Hz"}, "calm": {"rate": "-4%", "pitch": "+10Hz"},
-    "snark": {"rate": "+14%", "pitch": "+12Hz"}, "sad": {"rate": "-10%", "pitch": "+0Hz"},
-}
+# 情绪/性格预设：rate(%) / pitch(Hz) / volume(%) 是相对基础声线的偏移。
+# edge-tts 只开放这三根旋钮（没有真正的情绪模型），所以靠它们叠出差别。
+MOODS = [
+    {"id": "soft", "name": "撒娇", "rate": 2, "pitch": 25, "volume": 0, "hint": "软一点，尾音上扬"},
+    {"id": "tsun", "name": "傲娇", "rate": 8, "pitch": 20, "volume": 4, "hint": "嘴硬心软"},
+    {"id": "hype", "name": "兴奋", "rate": 18, "pitch": 30, "volume": 8, "hint": "元气满满"},
+    {"id": "calm", "name": "温柔", "rate": -4, "pitch": 10, "volume": -4, "hint": "轻声细语"},
+    {"id": "snark", "name": "吐槽", "rate": 14, "pitch": 12, "volume": 2, "hint": "带点坏笑"},
+    {"id": "sad", "name": "委屈", "rate": -10, "pitch": 0, "volume": -6, "hint": "鼻子酸酸的"},
+    {"id": "genki", "name": "元气", "rate": 12, "pitch": 22, "volume": 6, "hint": "亮堂利落"},
+    {"id": "lazy", "name": "慵懒", "rate": -16, "pitch": -6, "volume": -6, "hint": "慢慢悠悠"},
+    {"id": "tired", "name": "疲惫", "rate": -18, "pitch": -10, "volume": -8, "hint": "有气无力"},
+    {"id": "shy", "name": "害羞", "rate": -2, "pitch": 30, "volume": -12, "hint": "声音发虚"},
+    {"id": "angry", "name": "生气", "rate": 10, "pitch": 8, "volume": 10, "hint": "带刺"},
+    {"id": "whisper", "name": "耳语", "rate": -10, "pitch": -12, "volume": -36, "hint": "悄悄话"},
+    {"id": "sob", "name": "哽咽", "rate": -14, "pitch": -4, "volume": -10, "hint": "带点鼻音"},
+    {"id": "flat", "name": "敷衍", "rate": 0, "pitch": -14, "volume": -4, "hint": "平平淡淡"},
+    {"id": "news", "name": "播音", "rate": 2, "pitch": 0, "volume": 4, "hint": "字正腔圆"},
+    {"id": "spooky", "name": "神秘", "rate": -14, "pitch": -16, "volume": -18, "hint": "压低嗓子"},
+]
+MOOD = {m["id"]: m for m in MOODS}
+
+# 翻唱唱法：shift=整体变调半音；rms/protect 传给 RVC；reverb/decay 在混音阶段加一点空间感
+SING_STYLES = [
+    {"id": "orig", "name": "原声", "shift": 0, "rms": 0.10, "protect": 0.33, "reverb": 0.0, "decay": 0.0, "hint": "忠实还原原曲"},
+    {"id": "deep", "name": "深情", "shift": 0, "rms": 0.28, "protect": 0.40, "reverb": 0.14, "decay": 0.9, "hint": "起伏更明显，带一点空间感"},
+    {"id": "ether", "name": "空灵", "shift": 0, "rms": 0.18, "protect": 0.36, "reverb": 0.32, "decay": 1.8, "hint": "大混响，轻飘飘的"},
+    {"id": "bright", "name": "元气", "shift": 2, "rms": 0.18, "protect": 0.33, "reverb": 0.0, "decay": 0.0, "hint": "升 2 个半音，更亮更高"},
+    {"id": "mellow", "name": "伤感", "shift": -2, "rms": 0.20, "protect": 0.36, "reverb": 0.18, "decay": 1.1, "hint": "降 2 个半音，低声版"},
+]
+SING_STYLE = {s["id"]: s for s in SING_STYLES}
+
+def _fmt_pct(v):
+    return ("+%d%%" % v) if v >= 0 else ("%d%%" % v)
+
+def _fmt_hz(v):
+    return ("+%dHz" % v) if v >= 0 else ("%dHz" % v)
 
 def tts_say(text, voice="zh-CN-XiaoyiNeural", mood="soft", rvc=""):
     text = (text or "").strip()
@@ -1026,7 +1066,11 @@ def tts_say(text, voice="zh-CN-XiaoyiNeural", mood="soft", rvc=""):
                 pass
         if not _TTS_PY:
             _TTS_PY = PY
-    cmd = [_TTS_PY, "-m", "edge_tts", "--voice", voice, "--rate", p["rate"], "--pitch", p["pitch"], "--text", text, "--write-media", fn]
+    # 注意：用 --rate=xxx 的写法。写成 ["--rate", "-4%"] 时 argparse 会把 -4% 当成选项，报
+    # "argument --rate: expected one argument"（温柔 / 委屈 这类负语速情绪就会挂）
+    cmd = [_TTS_PY, "-m", "edge_tts", "--voice", voice,
+           "--rate=" + _fmt_pct(p["rate"]), "--pitch=" + _fmt_hz(p["pitch"]), "--volume=" + _fmt_pct(p.get("volume", 0)),
+           "--text", text, "--write-media", fn]
     # edge-tts 的服务端偶尔会空回（NoAudioReceived），重试一次通常就好
     err = ""
     for _try in range(2):
@@ -1151,7 +1195,11 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/file":
                 return self._send_file(q.get("path", [""])[0])
             if u.path == "/voices":
-                return self._send(200, {"voices": VOICES})
+                return self._send(200, {
+                    "voices": VOICES,
+                    "moods": [{"id": m["id"], "name": m.get("name") or m["id"], "hint": m.get("hint", "")} for m in MOODS],
+                    "singStyles": [{"id": s["id"], "name": s.get("name") or s["id"], "hint": s.get("hint", "")} for s in SING_STYLES],
+                })
             return self._send(404, {"error": "not found"})
         except Exception as e:
             return self._send(500, {"error": str(e)})
@@ -1171,7 +1219,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, ne_download(b.get("id", "")))
             if u.path == "/sing":
                 tag = re.sub(r"[^0-9A-Za-z_]", "", b.get("tag") or "") or None
-                jid, attached = sing_job(b.get("project", ""), tag, b.get("model") or None)
+                jid, attached = sing_job(b.get("project", ""), tag, b.get("model") or None, b.get("style") or "orig")
                 return self._send(200, {"job": jid, "attached": attached})
             if u.path == "/lyrics":
                 prj = b.get("project", "")

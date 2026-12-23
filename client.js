@@ -293,6 +293,9 @@ window.__ModuleLoader__.load({
       const [text, setText] = useState('');
       const [ttsAudio, setTtsAudio] = useState('');
       const [models, setModels] = useState([]);
+      const [model, setModel] = useState(() => {
+        try { return localStorage.getItem('vs.model') || 'dafeiyu'; } catch (e) { return 'dafeiyu'; }
+      });
       const [filter, setFilter] = useState('');
       const [showLog, setShowLog] = useState(false);
       const [track, setTrack] = useState(0);
@@ -329,7 +332,11 @@ window.__ModuleLoader__.load({
         if (!open) return;
         loadSongs();
         jget('/voices').then((r) => setVoices(r.voices || [])).catch(() => {});
-        jget('/models').then((r) => setModels(r.models || [])).catch(() => {});
+        jget('/models').then((r) => {
+          const arr = r.models || [];
+          setModels(arr);
+          setModel((cur) => (arr.some((m) => m.id === cur && m.pth) ? cur : (((arr.find((m) => m.pth) || arr[0] || {}).id) || cur)));
+        }).catch(() => {});
         jget('/jobs').then((r) => {
           const run = (r.jobs || []).find((j) => j.status === 'running' && j.kind === 'sing');
           if (run) { setJob(run); setJobId(run.id); }
@@ -340,6 +347,7 @@ window.__ModuleLoader__.load({
       }, [open, loadSongs, embedded]);
 
       useEffect(() => { try { localStorage.setItem('vs.tab', tab); } catch (e) {} }, [tab]);
+      useEffect(() => { try { localStorage.setItem('vs.model', model); } catch (e) {} }, [model]);
 
       useEffect(() => {
         if (!jobId) return;
@@ -497,7 +505,7 @@ window.__ModuleLoader__.load({
       const startSing = async (song) => {
         setErr('');
         try {
-          const r = await jpost('/sing', { project: song.id });
+          const r = await jpost('/sing', { project: song.id, model });
           if (r.error) flash(r.error, true);
           else {
             setJobId(r.job); setJob({ status: 'running', stage: 'prepare', percent: 1, project: song.id, log: [] });
@@ -618,10 +626,15 @@ window.__ModuleLoader__.load({
                 ),
               ) : h('div', { 'data-vs-sub': '' }, '还没有成品，点「开唱」让它动起来'),
               h('div', { 'data-vs-row': '', style: { marginTop: 2 } },
+                models.length ? h('select', {
+                  'data-vs-modelpick': '', value: model, title: '翻唱用哪个音色（下次开唱生效）',
+                  onChange: (e) => setModel(e.target.value),
+                  style: { background: '#0f2036', color: '#d6e9ff', border: '1px solid #2b4a6b', borderRadius: 8, padding: '7px 10px', fontSize: 12, maxWidth: 190 },
+                }, models.filter((m) => m.pth).map((m) => h('option', { key: m.id, value: m.id }, (m.name || m.id) + (m.series ? ' · ' + m.series : '')))) : null,
                 h('button', { 'data-vs-btn': '', disabled: !!jobId && singing || !canSing, onClick: () => startSing(s), title: canSing ? '' : '这首歌还没有干声素材' },
                   singing ? h('span', null, h('span', { 'data-vs-spin': '' }), '翻唱中…') : (finals.length ? '↻ 再唱一版' : '▶ 开唱')),
                 h('button', { 'data-vs-btn2': '', onClick: () => { setDetail(null); setTime(0); loadSongs(); } }, '← 回歌房'),
-                finals.length > 0 && !singing ? h('span', { 'data-vs-sub': '' }, '再唱一版会复用已转好的片段，不用重头等') : null,
+                finals.length > 0 && !singing ? h('span', { 'data-vs-sub': '' }, '选好音色再唱一版，会复用已转好的片段') : null,
               ),
               jobBox(s),
               s.lyrics && s.lyricsSynced ? h('div', null,
@@ -791,14 +804,20 @@ window.__ModuleLoader__.load({
       );
 
       const voiceBody = () => h('div', null,
-        h('div', { 'data-vs-sub': '', style: { marginBottom: 10 } }, 'RVC 音色模型（C:\\Users\\ruia3\\Desktop\\RVC\\models）：开唱时用这里的音色。'),
+        h('div', { 'data-vs-sub': '', style: { marginBottom: 10 } }, 'RVC 音色模型（C:\\Users\\ruia3\\Desktop\\RVC\\models）：点一个选中，开唱 / 再唱一版就用它。'),
         h('div', { 'data-vs-list': '' },
-          models.map((m) => h('div', { key: m.id, 'data-vs-model': '' },
+          models.map((m) => h('div', {
+            key: m.id, 'data-vs-model': '', 'data-on': model === m.id ? '' : undefined,
+            onClick: () => { if (m.pth) setModel(m.id); },
+            style: { cursor: m.pth ? 'pointer' : 'default', borderColor: model === m.id ? '#7fc4ff' : undefined, boxShadow: model === m.id ? '0 0 0 1px #7fc4ff inset' : undefined },
+          },
             h('div', { 'data-vs-micon': '' }, '🎙'),
             h('div', { 'data-vs-itemmain': '' },
-              h('div', { 'data-vs-name': '' }, m.id, m.pth ? tag('可用', true) : tag('缺 .pth')),
-              h('div', { 'data-vs-sm': '' }, (m.files || []).join('  ')),
+              h('div', { 'data-vs-name': '' }, (m.name || m.id), m.series ? h('span', { style: { color: '#7fa8d8', fontSize: 12, marginLeft: 6 } }, m.series) : null, ' ', m.pth ? tag('可用', true) : tag('缺 .pth'), model === m.id ? tag('当前', true) : null),
+              m.desc ? h('div', { 'data-vs-sm': '' }, m.desc) : null,
+              h('div', { 'data-vs-sm': '', style: { opacity: 0.75 } }, m.id + '  ·  ' + (m.files || []).join('  ')),
             ),
+            m.pth ? h('button', { 'data-vs-btn2': '', style: { padding: '3px 9px', fontSize: 11, marginLeft: 'auto' }, onClick: (e) => { e.stopPropagation(); setModel(m.id); } }, model === m.id ? '已选' : '用这个') : null,
           )),
         ),
         models.length === 0 ? h('div', { 'data-vs-empty': '' }, h('b', null, '🎙'), 'models 目录里还没有模型') : null,

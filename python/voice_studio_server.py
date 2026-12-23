@@ -825,10 +825,10 @@ def _job_done(jid, status, err=None):
                 j["stage"] = "done"
                 j["percent"] = 100
 
-def _run(cmd, jid, cwd=None, timeout=None, on_line=None):
+def _run(cmd, jid, cwd=None, timeout=None, on_line=None, env=None):
     _job_log(jid, "$ " + " ".join(cmd))
     p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, encoding="utf-8", errors="ignore", bufsize=1)
+                         text=True, encoding="utf-8", errors="ignore", bufsize=1, env=env)
     t0 = time.time()
     for line in p.stdout:
         _job_log(jid, line.rstrip())
@@ -894,13 +894,37 @@ def _find_running(kind, project):
                 return j["id"]
     return None
 
+def _voice_env(model=None):
+    """RVC 音色模型目录 -> 子进程环境变量。目录没有 .pth 时返回 None。"""
+    mid = os.path.basename((model or "").strip()) or "dafeiyu"
+    md = os.path.join(RVC, "models", mid)
+    if not os.path.isdir(md):
+        return None
+    pths = sorted(glob.glob(os.path.join(md, "*.pth")))
+    if not pths:
+        return None
+    idxs = sorted(glob.glob(os.path.join(md, "*.index")))
+    env = dict(os.environ)
+    env["RVC_VOICE"] = mid
+    env["RVC_VOICE_PTH"] = pths[0]
+    env["RVC_VOICE_INDEX"] = idxs[0] if idxs else ""
+    return env
+
+
 def sing_job(project, tag=None, model=None):
     cur = _find_running("sing", project)
     if cur:
         return cur, True
+    env = _voice_env(model)
+    if env is None:
+        raise RuntimeError("找不到这个音色模型: " + os.path.basename(model or ""))
+    mid = env["RVC_VOICE"]
     if not tag:
         tag = "v%d" % (int(time.time()) % 100000)
     jid = _job_new("sing", project, project)
+    with JOBS_LOCK:
+        if jid in JOBS:
+            JOBS[jid]["voice"] = mid
     d = os.path.join(FAN, project)
     def work():
         try:
@@ -950,7 +974,7 @@ def sing_job(project, tag=None, model=None):
                     prog["n"] += 1
                     if prog["total"]:
                         _job_stage(jid, "convert", 45 + 45.0 * min(1.0, prog["n"] / float(prog["total"])))
-            _run([PY, "tmp_sing_any.py", project, tag], jid, cwd=RVC, on_line=on_line)
+            _run([PY, "tmp_sing_any.py", project, tag], jid, cwd=RVC, on_line=on_line, env=env)
             # 3) 混音
             _job_stage(jid, "mix", 92)
             _run([PY, "tmp_mix_any.py", project, tag], jid, cwd=RVC)
@@ -1019,10 +1043,30 @@ def list_models():
     base = os.path.join(RVC, "models")
     if os.path.isdir(base):
         for n in sorted(os.listdir(base)):
+            if n.startswith("_") or n.startswith("."):
+                continue
             d = os.path.join(base, n)
             if os.path.isdir(d):
                 pth = glob.glob(os.path.join(d, "*.pth"))
-                out.append({"id": n, "pth": bool(pth), "files": [os.path.basename(x) for x in glob.glob(os.path.join(d, "*"))][:8]})
+                if not pth:
+                    continue
+                idx = sorted(glob.glob(os.path.join(d, "*.index")))
+                meta = {}
+                try:
+                    with open(os.path.join(d, "voice.json"), "r", encoding="utf-8") as f:
+                        meta = json.load(f)
+                except Exception:
+                    meta = {}
+                out.append({
+                    "id": n,
+                    "name": meta.get("name") or n,
+                    "series": meta.get("series") or "",
+                    "desc": meta.get("desc") or "",
+                    "pth": True,
+                    "index": bool(idx),
+                    "files": [os.path.basename(x) for x in glob.glob(os.path.join(d, "*"))][:8],
+                })
+    out.sort(key=lambda m: (0 if m["id"] == "dafeiyu" else 1, m["id"]))
     return out
 
 # ---------------- HTTP ----------------
@@ -1099,7 +1143,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, ne_download(b.get("id", "")))
             if u.path == "/sing":
                 tag = re.sub(r"[^0-9A-Za-z_]", "", b.get("tag") or "") or None
-                jid, attached = sing_job(b.get("project", ""), tag)
+                jid, attached = sing_job(b.get("project", ""), tag, b.get("model") or None)
                 return self._send(200, {"job": jid, "attached": attached})
             if u.path == "/lyrics":
                 prj = b.get("project", "")

@@ -1110,6 +1110,79 @@ def tts_say(text, voice="zh-CN-XiaoyiNeural", mood="soft", rvc=""):
 
 _TTS_PY = ""
 
+SOVITS = os.path.join(WS, "work", "voice-studio", "sovits")
+
+
+def _sovits_cfg():
+    try:
+        with open(os.path.join(SOVITS, "config.json"), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def list_sovits():
+    """自训练音色列表：sovits/<id>/voice.json"""
+    out = []
+    if os.path.isdir(SOVITS):
+        for n in sorted(os.listdir(SOVITS)):
+            d = os.path.join(SOVITS, n)
+            if n.startswith("_") or n.startswith(".") or not os.path.isdir(d):
+                continue
+            try:
+                with open(os.path.join(d, "voice.json"), "r", encoding="utf-8") as f:
+                    meta = json.load(f)
+            except Exception:
+                continue
+            out.append({"id": n, "name": meta.get("name") or n,
+                        "series": meta.get("series") or "", "desc": meta.get("desc") or ""})
+    return out
+
+
+def sovits_say(text, svid):
+    """用 GPT-SoVITS 自训练音色合成一句话，返回可访问的音频 URL。"""
+    text = (text or "").strip()
+    if not text:
+        raise RuntimeError("文本为空")
+    vid = os.path.basename(str(svid or "").strip())
+    d = os.path.join(SOVITS, vid)
+    vp = os.path.join(d, "voice.json")
+    if not (vid and os.path.isfile(vp)):
+        raise RuntimeError("找不到这个自训练音色：" + vid)
+    with open(vp, "r", encoding="utf-8") as f:
+        meta = json.load(f)
+    cfg = _sovits_cfg()
+    root = meta.get("root") or cfg.get("root") or os.environ.get("SOVITS_ROOT", "")
+    py = meta.get("python") or cfg.get("python") or "runtime\\python.exe"
+    if py and not os.path.isabs(py):
+        py = os.path.join(root, py)
+    if not root or not os.path.isfile(py):
+        raise RuntimeError("GPT-SoVITS 没配好（sovits/config.json 里的 root / python）")
+
+    def _p(x):
+        return x if os.path.isabs(x) else os.path.join(root, x)
+
+    gpt, w = _p(meta["gpt"]), _p(meta["sovits"])
+    ref = meta.get("ref") or ""
+    if ref and not os.path.isabs(ref):
+        cand = os.path.join(d, ref)
+        ref = cand if os.path.isfile(cand) else os.path.join(root, ref)
+    for f0 in (gpt, w, ref):
+        if not os.path.isfile(f0):
+            raise RuntimeError("音色文件缺失：" + f0)
+    out = os.path.join(OUT, "sovits_%d.wav" % int(time.time() * 1000))
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sovits_tts.py")
+    cmd = [py, "-s", script, "--root", root, "--gpt", gpt, "--sovits", w, "--ref", ref,
+           "--ref-text", meta.get("ref_text", ""), "--text", text, "--out", out,
+           "--lang", meta.get("text_lang") or "中文", "--ref-lang", meta.get("ref_lang") or "中文",
+           "--speed", str(meta.get("speed") or 1.0)]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore",
+                       timeout=600, cwd=root)
+    if r.returncode != 0 or not os.path.isfile(out) or os.path.getsize(out) < 500:
+        raise RuntimeError("GPT-SoVITS 合成失败: " + ((r.stderr or r.stdout or "")[-500:]))
+    return "/api/voice-studio/file?path=" + urllib.parse.quote(out, safe="")
+
+
 def list_models():
     out = []
     base = os.path.join(RVC, "models")
@@ -1197,6 +1270,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/voices":
                 return self._send(200, {
                     "voices": VOICES,
+                    "sovits": list_sovits(),
                     "moods": [{"id": m["id"], "name": m.get("name") or m["id"], "hint": m.get("hint", "")} for m in MOODS],
                     "singStyles": [{"id": s["id"], "name": s.get("name") or s["id"], "hint": s.get("hint", "")} for s in SING_STYLES],
                 })
@@ -1249,6 +1323,8 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self._send(500, {"error": str(e)})
             if u.path == "/tts":
+                if b.get("sovits"):
+                    return self._send(200, {"audio": sovits_say(b.get("text", ""), b.get("sovits"))})
                 return self._send(200, {"audio": tts_say(b.get("text", ""), b.get("voice", VOICES[0]["id"]), b.get("mood", "soft"), b.get("rvc", ""))})
             return self._send(404, {"error": "not found"})
         except Exception as e:

@@ -298,6 +298,8 @@ window.__ModuleLoader__.load({
       const [voices, setVoices] = useState([]);
       const [voice, setVoice] = useState('zh-CN-XiaoyiNeural');
       const [ttsModel, setTtsModel] = useState('');
+      const [sovits, setSovits] = useState('');
+      const [sovitsList, setSovitsList] = useState([]);
       const [mood, setMood] = useState('soft');
       const [text, setText] = useState('');
       const [ttsAudio, setTtsAudio] = useState('');
@@ -343,7 +345,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!open) return;
         loadSongs();
-        jget('/voices').then((r) => setVoices(r.voices || [])).catch(() => {});
+        jget('/voices').then((r) => { setVoices(r.voices || []); setSovitsList(r.sovits || []); }).catch(() => {});
         jget('/models').then((r) => {
           const arr = r.models || [];
           setModels(arr);
@@ -536,9 +538,14 @@ window.__ModuleLoader__.load({
         if (!text.trim()) return;
         setBusy('tts'); setErr('');
         try {
-          const r = await jpost('/tts', { text, voice, mood, rvc: ttsModel });
+          const r = await jpost('/tts', sovits ? { text, sovits } : { text, voice, mood, rvc: ttsModel });
           if (r.error) flash(r.error, true);
-          else { setTtsAudio(r.audio + '&t=' + Date.now()); setOk(ttsModel ? '换声合成好了 ✓ · 音色：' + ((models.find((m) => m.id === ttsModel) || {}).name || ttsModel) : '合成好了 ✓'); }
+          else {
+            setTtsAudio(r.audio + '&t=' + Date.now());
+            setOk(sovits
+              ? '自训练音色合成好了 ✓ · ' + ((sovitsList.find((v) => v.id === sovits) || {}).name || sovits)
+              : (ttsModel ? '换声合成好了 ✓ · 音色：' + ((models.find((m) => m.id === ttsModel) || {}).name || ttsModel) : '合成好了 ✓'));
+          }
         } catch (e) { flash(String(e), true); }
         setBusy('');
       };
@@ -815,6 +822,15 @@ window.__ModuleLoader__.load({
             h('div', { key: m.id, 'data-vs-chip': '', 'data-on': ttsModel === m.id ? '' : undefined, title: m.desc || '', onClick: () => setTtsModel(m.id) }, (m.name || m.id) + (m.series ? ' · ' + m.series : ''))),
         ),
         h('div', { 'data-vs-sub': '', style: { marginTop: 2 } }, '挑了 RVC 音色会先把基础语音过一遍换声再给你听，第一次要等几秒（GPU 换声，模型不在的话会报错）。'),
+        sovitsList.length ? h('div', null,
+          h('div', { 'data-vs-sec': '' }, '自训练音色（GPT-SoVITS）'),
+          h('div', { 'data-vs-row': '' },
+            h('div', { 'data-vs-chip': '', 'data-on': sovits === '' ? '' : undefined, onClick: () => setSovits('') }, '不用自训练音色'),
+            sovitsList.map((v) =>
+              h('div', { key: v.id, 'data-vs-chip': '', 'data-on': sovits === v.id ? '' : undefined, title: v.desc || '', onClick: () => setSovits(v.id) }, v.name + (v.series ? ' · ' + v.series : ''))),
+          ),
+          h('div', { 'data-vs-sub': '', style: { marginTop: 2 } }, '选了自训练音色：直接拿它说这句（不走情绪 / RVC 选择），第一次要等十几秒。'),
+        ) : null,
         h('div', { 'data-vs-sec': '' }, '情绪'),
         h('div', { 'data-vs-row': '' },
           MOODS.map(([m, lab]) => h('div', { key: m, 'data-vs-chip': '', 'data-on': mood === m ? '' : undefined, onClick: () => setMood(m) }, lab)),

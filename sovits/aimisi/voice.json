@@ -1,0 +1,12 @@
+{
+  "name": "爱弥斯",
+  "series": "自训练 · GPT-SoVITS",
+  "desc": "GPT-SoVITS 自训练（2 条素材，8 轮微调）",
+  "gpt": "GPT_weights_v2Pro/aimisi-e8.ckpt",
+  "sovits": "SoVITS_weights_v2Pro/aimisi_e8_s800.pth",
+  "ref": "aimisi_1.wav",
+  "ref_text": "主人，欢迎回来。今天也要好好干活呀。",
+  "ref_lang": "中文",
+  "text_lang": "中文",
+  "speed": 1.0
+}

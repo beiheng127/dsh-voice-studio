@@ -28,9 +28,12 @@ window.__ModuleLoader__.load({
   padding:11px 18px 11px 14px;border-radius:999px;border:1px solid rgba(140,205,255,.5);cursor:pointer;
   background:linear-gradient(135deg,#0f2c55 0%,#1b4b8f 45%,#3b86e0 100%);color:#f0f8ff;font-size:13.5px;font-weight:700;
   letter-spacing:.03em;box-shadow:0 10px 30px rgba(8,40,100,.5),0 0 0 1px rgba(255,255,255,.08) inset,0 0 26px rgba(64,150,255,.35);
-  backdrop-filter:blur(10px);transition:transform .18s ease,box-shadow .18s ease;}
+  backdrop-filter:blur(10px);transition:transform .18s ease,box-shadow .18s ease;
+  user-select:none;-webkit-user-select:none;touch-action:none;-webkit-touch-callout:none;}
 [data-vs-fab]:hover{transform:translateY(-2px) scale(1.02);box-shadow:0 16px 40px rgba(20,80,170,.58),0 0 34px rgba(80,170,255,.5);}
 [data-vs-fab]:active{transform:scale(.98);}
+[data-vs-fab][data-drag]{cursor:grabbing;transition:none;transform:scale(1.04);box-shadow:0 18px 44px rgba(20,80,170,.65),0 0 0 2px rgba(150,215,255,.75);}
+[data-vs-fab][data-drag]:hover,[data-vs-fab][data-drag]:active{transform:scale(1.04);}
 [data-vs-fabdot]{width:8px;height:8px;border-radius:50%;background:#7fe7ff;box-shadow:0 0 10px #7fe7ff;animation:vsPulse 2.2s ease-in-out infinite;}
 @keyframes vsPulse{0%,100%{opacity:1}50%{opacity:.35}}
 [data-vs-mask]{position:fixed;inset:0;z-index:2147483001;background:rgba(3,8,20,.74);backdrop-filter:blur(8px);
@@ -325,6 +328,95 @@ window.__ModuleLoader__.load({
       const pendingPlay = useRef(false);
       const blobUrlRef = useRef('');
 
+      // 歌房悬浮按钮：长按 420ms 后拖动，松手记位置（localStorage）；普通点击仍然打开歌房
+      const [fabPos, setFabPos] = useState(() => {
+        try {
+          const raw = localStorage.getItem('vs.fabPos');
+          const p = raw ? JSON.parse(raw) : null;
+          if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return p;
+        } catch (e) {}
+        return null;
+      });
+      const fabRef = useRef(null);
+      const fabDrag = useRef(null);
+      const fabSkip = useRef(false);
+      const fabOnDown = (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        const el = e.currentTarget;
+        const r = el.getBoundingClientRect();
+        const st = {
+          id: e.pointerId, x0: e.clientX, y0: e.clientY, ox: e.clientX - r.left, oy: e.clientY - r.top,
+          w: r.width, h: r.height, timer: 0, on: false, moved: false, px: null, py: null, el,
+        };
+        try { el.setPointerCapture(e.pointerId); } catch (err) {}
+        st.timer = setTimeout(() => {
+          if (fabDrag.current !== st) return;
+          st.on = true;
+          el.setAttribute('data-drag', '');
+          try { navigator.vibrate && navigator.vibrate(12); } catch (err) {}
+        }, 420);
+        fabDrag.current = st;
+      };
+      const fabOnMove = (e) => {
+        const st = fabDrag.current;
+        if (!st || st.id !== e.pointerId) return;
+        if (!st.on) {
+          if (Math.hypot(e.clientX - st.x0, e.clientY - st.y0) > 8) {
+            st.moved = true;
+            fabSkip.current = true;
+            clearTimeout(st.timer);
+            st.timer = 0;
+          }
+          return;
+        }
+        if (e.cancelable) e.preventDefault();
+        const x = Math.max(6, Math.min(window.innerWidth - st.w - 6, e.clientX - st.ox));
+        const y = Math.max(6, Math.min(window.innerHeight - st.h - 6, e.clientY - st.oy));
+        st.px = Math.round(x); st.py = Math.round(y);
+        st.el.style.left = st.px + 'px'; st.el.style.top = st.py + 'px';
+        st.el.style.right = 'auto'; st.el.style.bottom = 'auto';
+        fabSkip.current = true;
+      };
+      const fabOnUp = (e) => {
+        const st = fabDrag.current;
+        if (!st || st.id !== e.pointerId) return;
+        if (st.timer) clearTimeout(st.timer);
+        if (st.on) {
+          st.el.removeAttribute('data-drag');
+          if (st.px != null) {
+            const p = { x: st.px, y: st.py };
+            setFabPos(p);
+            try { localStorage.setItem('vs.fabPos', JSON.stringify(p)); } catch (err) {}
+          }
+        }
+        if (st.on || st.moved) {
+          fabSkip.current = true;
+          setTimeout(() => { fabSkip.current = false; }, 350);
+        }
+        fabDrag.current = null;
+      };
+      const fabOnClick = () => {
+        if (fabSkip.current) { fabSkip.current = false; return; }
+        setOpen(true);
+      };
+      useEffect(() => {
+        if (!fabPos) return;
+        const clampFab = () => {
+          const el = fabRef.current;
+          if (!el) return;
+          const r = el.getBoundingClientRect();
+          const nx = Math.max(6, Math.min(window.innerWidth - r.width - 6, fabPos.x));
+          const ny = Math.max(6, Math.min(window.innerHeight - r.height - 6, fabPos.y));
+          if (nx !== fabPos.x || ny !== fabPos.y) {
+            const p = { x: nx, y: ny };
+            setFabPos(p);
+            try { localStorage.setItem('vs.fabPos', JSON.stringify(p)); } catch (err) {}
+          }
+        };
+        window.addEventListener('resize', clampFab);
+        return () => window.removeEventListener('resize', clampFab);
+      }, [fabPos]);
+
       const flash = useCallback((msg, isErr) => {
         if (isErr) setErr(msg); else { setErr(''); setOk(msg); }
         if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -551,8 +643,14 @@ window.__ModuleLoader__.load({
       };
 
       if (!open) {
-        return h('button', { 'data-vs-fab': '', onClick: () => setOpen(true), title: '大肥鱼歌房' },
-          h('span', { 'data-vs-fabdot': '' }), h('span', null, '🐋 歌房'));
+        const fabStyle = fabPos ? { left: fabPos.x + 'px', top: fabPos.y + 'px', right: 'auto', bottom: 'auto' } : undefined;
+        return h('button', {
+          ref: fabRef, 'data-vs-fab': '', style: fabStyle,
+          onClick: fabOnClick, onPointerDown: fabOnDown, onPointerMove: fabOnMove,
+          onPointerUp: fabOnUp, onPointerCancel: fabOnUp,
+          onContextMenu: (e) => e.preventDefault(),
+          title: '大肥鱼歌房（长按可拖动）',
+        }, h('span', { 'data-vs-fabdot': '' }), h('span', null, '🐋 歌房'));
       }
 
       const tag = (txt, ok) => h('span', { 'data-vs-tag': '', 'data-vs-tagok': ok ? '' : undefined }, txt);
